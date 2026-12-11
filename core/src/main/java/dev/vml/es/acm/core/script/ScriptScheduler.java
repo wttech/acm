@@ -9,6 +9,7 @@ import dev.vml.es.acm.core.event.EventListener;
 import dev.vml.es.acm.core.event.EventType;
 import dev.vml.es.acm.core.instance.HealthChecker;
 import dev.vml.es.acm.core.instance.HealthStatus;
+import dev.vml.es.acm.core.instance.ShutdownSafety;
 import dev.vml.es.acm.core.osgi.InstanceInfo;
 import dev.vml.es.acm.core.osgi.InstanceType;
 import dev.vml.es.acm.core.repo.Repo;
@@ -30,6 +31,8 @@ import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.api.resource.observation.ResourceChange;
 import org.apache.sling.api.resource.observation.ResourceChangeListener;
+import org.apache.sling.discovery.TopologyEvent;
+import org.apache.sling.discovery.TopologyEventListener;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobBuilder;
 import org.apache.sling.event.jobs.JobManager;
@@ -43,7 +46,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 @Component(
-        service = {ScriptScheduler.class, ResourceChangeListener.class, EventListener.class, JobConsumer.class},
+        service = {
+            ScriptScheduler.class,
+            ResourceChangeListener.class,
+            EventListener.class,
+            JobConsumer.class,
+            TopologyEventListener.class
+        },
         immediate = true,
         property = {
             ResourceChangeListener.PATHS + "=glob:" + ScriptRepository.ROOT + "/automatic/**/*.groovy",
@@ -53,7 +62,7 @@ import org.slf4j.LoggerFactory;
             JobConsumer.PROPERTY_TOPICS + "=" + ScriptScheduler.JOB_TOPIC
         })
 @Designate(ocd = ScriptScheduler.Config.class)
-public class ScriptScheduler implements ResourceChangeListener, EventListener, JobConsumer {
+public class ScriptScheduler implements ResourceChangeListener, EventListener, JobConsumer, TopologyEventListener {
 
     private static final Logger LOG = LoggerFactory.getLogger(ScriptScheduler.class);
 
@@ -134,6 +143,9 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
     @Reference
     private ExecutionQueue executionQueue;
 
+    @Reference
+    private ShutdownSafety shutdownSafety;
+
     private Config config;
 
     @Activate
@@ -168,6 +180,18 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
     }
 
     @Override
+    public void handleTopologyEvent(TopologyEvent event) {
+        try {
+            if (shutdownSafety.shouldBootWhenLeaderLeft(event, this::checkInstanceReady)) {
+                bootWhenLeaderLeft();
+            }
+        } catch (RuntimeException e) {
+            // an exception here would reach Sling's thread that serves all topology listeners
+            LOG.error("Automatic scripts booting on leader left failed", e);
+        }
+    }
+
+    @Override
     public void onEvent(Event event) {
         EventType eventType = EventType.of(event.getName()).orElse(null);
         if (eventType == EventType.SCRIPT_SCHEDULER_BOOT) {
@@ -197,6 +221,31 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
         LOG.info("Automatic scripts booting on script changes - job scheduled");
     }
 
+    private void bootWhenLeaderLeft() {
+        LOG.info("Automatic scripts booting on leader left - job scheduling");
+        bootedScripts.clear();
+        unscheduleBoot();
+        scheduleBoot(shutdownSafety.getInstanceLeftBootDelay(config.bootDelay()));
+        LOG.info("Automatic scripts booting on leader left - job scheduled");
+    }
+
+    private void bootWhenLockExpires(long lockExpiryMillis) {
+        LOG.info("Automatic scripts booting on lock expiry - job scheduling");
+        scheduleBoot(lockExpiryMillis + config.bootDelay());
+        LOG.info("Automatic scripts booting on lock expiry - job scheduled");
+    }
+
+    /** Counts only later boots: the running boot may still be listed until Sling removes its schedule. */
+    @SuppressWarnings("unchecked")
+    private boolean isBootScheduled() {
+        Date now = new Date();
+        Collection<ScheduledJobInfo> jobInfos = jobManager.getScheduledJobs(
+                JOB_TOPIC, -1, Collections.singletonMap(JOB_PROP_TYPE, JobType.BOOT.name()));
+        return jobInfos.stream()
+                .map(ScheduledJobInfo::getNextScheduledExecution)
+                .anyMatch(next -> next != null && next.after(now));
+    }
+
     @SuppressWarnings("unchecked")
     private void unscheduleBoot() {
         Collection<ScheduledJobInfo> jobInfos = jobManager.getScheduledJobs(
@@ -207,10 +256,14 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
     }
 
     private void scheduleBoot() {
+        scheduleBoot(config.bootDelay());
+    }
+
+    private void scheduleBoot(long delayMillis) {
         JobBuilder jobBuilder = jobManager.createJob(JOB_TOPIC);
         jobBuilder.properties(Collections.singletonMap(JOB_PROP_TYPE, JobType.BOOT.name()));
         JobBuilder.ScheduleBuilder scheduleBuilder = jobBuilder.schedule();
-        scheduleBuilder.at(new Date(System.currentTimeMillis() + config.bootDelay()));
+        scheduleBuilder.at(new Date(System.currentTimeMillis() + delayMillis));
         scheduleBuilder.add();
     }
 
@@ -221,7 +274,7 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
 
         switch (JobType.of(jobType)) {
             case BOOT:
-                bootJob();
+                bootJobWithShutdownSafety();
                 break;
             case CRON:
                 String scriptPath = job.getProperty(JOB_PROP_SCRIPT_PATH, String.class);
@@ -246,16 +299,33 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
         }
     }
 
+    private void bootJobWithShutdownSafety() {
+        if (awaitBootAllowed()) {
+            shutdownSafety.forgetLocksOfNotQueuedScripts();
+            bootJob();
+            shutdownSafety.findLockExpiryBootDelay(this::isBootScheduled).ifPresent(this::bootWhenLockExpires);
+        }
+    }
+
     private void bootJob() {
         LOG.info("Automatic scripts booting - job started");
         unscheduleScripts();
         if (awaitInstanceHealthy(
-                "Automatic scripts queueing and scheduling",
-                config.healthCheckRetryCountBoot(),
-                config.healthCheckRetryInterval())) {
+                        "Automatic scripts queueing and scheduling",
+                        config.healthCheckRetryCountBoot(),
+                        config.healthCheckRetryInterval())
+                && awaitBootAllowed()) {
             queueAndScheduleScripts();
         }
         LOG.info("Automatic scripts booting - job finished");
+    }
+
+    /**
+     * Checked before the boot and again after the health wait, because that wait can take minutes and the instance
+     * may start to stop in that time.
+     */
+    private boolean awaitBootAllowed() {
+        return shutdownSafety.awaitBootAllowed(config.healthCheckRetryCountBoot(), config.healthCheckRetryInterval());
     }
 
     private boolean checkInstanceReady() {
@@ -320,6 +390,7 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
                 bootedScripts.put(script.getId(), checksum);
                 LOG.info("Boot script '{}' queued", script.getId());
             } else {
+                shutdownSafety.rememberLockOfNotQueuedScript(script.getPath(), () -> executor.readLock(script));
                 LOG.info("Boot script '{}' not queued - check failed", script.getId());
             }
         } else {

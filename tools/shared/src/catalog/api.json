@@ -5756,6 +5756,16 @@
               "name": "context"
             }
           ]
+        },
+        {
+          "name": "readLock",
+          "returns": "LockInfo",
+          "params": [
+            {
+              "type": "Executable",
+              "name": "executable"
+            }
+          ]
         }
       ]
     },

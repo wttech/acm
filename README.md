@@ -739,6 +739,47 @@ void doRun() {
 
 The effective timeout is resolved by precedence: value set in the script's `describeRun()` → value set by an extension's `prepareRun()` → global OSGi `Lock Timeout` configuration.
 
+#### Instance shutdown safety
+
+**Experimental.** During a rolling deployment (e.g. pods replaced on AEM as a Cloud Service), the old instance stays the cluster leader until it stops. A boot may then start automatic scripts on an instance that is about to stop, and a script cut by the shutdown waits for the next deployment. The OSGi configuration *AEM Content Manager - Instance Shutdown Safety (experimental)* (`dev.vml.es.acm.core.instance.ShutdownSafety`) has two switches:
+
+- `enabled` detects these situations and only logs what ACM would do. The log lines contain `(log only)`. Use it first to check the detection on your environment. On start, ACM logs `Instance shutdown safety is enabled (log only)` or `Instance shutdown safety is enforced` with the settings in use.
+- `enforced`, together with `enabled`, makes ACM act:
+  - **Boot waits on a stopping instance.** A boot waits while one of these signals is present:
+    - The file `shutdownMarkerFile` exists (default `/var/run/aem/shutdown`). AEM as a Cloud Service creates it before an instance stops. This is the main signal.
+    - An AEM health check tagged with one of `healthCheckTags` (default `systemhealth`) is `CRITICAL`. This is a backup: on AEM as a Cloud Service these checks turn `CRITICAL` up to 15 seconds after the marker file appears.
+    - The health check service was available and is gone, as when ACM or the health check bundle stops.
+
+    ACM checks the signals twice:
+    - Before the boot starts. The existing cron schedules stay in place while it waits.
+    - Again after the scheduler's own health wait, because that wait can take minutes and the instance may start to stop in that time. The cron schedules are already removed then, and the next boot sets them again.
+
+    In log only mode, the `would wait (log only)` line can therefore appear twice for one boot. Each wait lasts as long as the scheduler's health check retries for the boot allow. When the retries run out, the boot is skipped.
+
+    Good to know:
+    - The health checks are also `CRITICAL` for about 15 to 30 seconds while an instance starts. A boot may then wait a few retries and go on.
+    - The health check signal has no effect where the Felix Health Check API is missing (classic AEM 6.5) or no health check has one of the tags (AEM 6.5 LTS has none tagged `systemhealth`). Set `healthCheckTags` to tags used on your instance.
+    - The boot does not wait when the marker file cannot be checked, when no health check service was ever available, or for health check statuses other than `CRITICAL`.
+  - **Boot after the leader left.** When the leader leaves the cluster, as the old leader does during a rolling deployment, the new leader boots automatic scripts again. Every instance logs which instances left and why it boots or does nothing.
+    - Sling runs the boot and script jobs of ACM on the leader while ACM is active there. While the leader stops, Sling sends them to another instance for a short time. So a running script is usually cut on an instance that leaves the cluster as leader.
+    - When another instance leaves, nothing happens. A script cut there waits for the next boot of any kind and, while its lock is still there, for that lock to expire. A boot on an instance that still remembers the script as booted does not run it again.
+    - When the new leader is not ready yet, it skips this boot. When ACM on the new leader is already stopped, nothing boots there. The boot comes when that instance leaves as leader.
+    - It waits `instanceLeftBootDelay` first (default 30 seconds, at most 2 minutes), or the scheduler's `bootDelay` when that is longer. In that time Sling moves the queued jobs of the instance that left.
+    - Each script's `canRun()` decides if it runs again. A script using `conditions.always()` runs on this boot as well.
+  - **Boot after a lock expired.** When a boot skips a script because it is locked, the instance that ran that boot plans another boot for when the lock expires, plus the scheduler's `bootDelay`. It does not plan it when another boot is already planned.
+    - A script that is still running is not queued again.
+    - A script cut by a stopped instance waits at most for its lock timeout: the executor's `lockTimeout`, unless the script sets its own. A lock without an expiry time plans no such boot. Keep the timeout longer than the longest run of the script: after the lock expired, only the run's job in the execution queue keeps the script from starting again.
+    - Any other boot replaces a boot that waits for a lock to expire. When that boot is skipped or gives up on an unhealthy instance, the next boot of any kind runs the script.
+
+Example file `dev.vml.es.acm.core.instance.ShutdownSafety.cfg.json` for AEM as a Cloud Service, where the defaults fit:
+
+```json
+{
+  "enabled": true,
+  "enforced": true
+}
+```
+
 ### History
 
 All code executions are logged in the history. You can see the status of each execution, including whether it was successful or failed. The history also provides detailed logs for each execution, including any errors that occurred.
