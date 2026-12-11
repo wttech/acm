@@ -739,6 +739,27 @@ void doRun() {
 
 The effective timeout is resolved by precedence: value set in the script's `describeRun()` → value set by an extension's `prepareRun()` → global OSGi `Lock Timeout` configuration.
 
+#### Instance shutdown safety
+
+**Experimental.** During a rolling deployment (e.g. pods replaced on AEM as a Cloud Service), the old instance stays the cluster leader until it stops. A boot may then start automatic scripts on an instance that is about to stop, and a script cut by the shutdown waits for the next deployment. The OSGi configuration *AEM Content Manager - Instance Shutdown Safety (experimental)* (`dev.vml.es.acm.core.instance.ShutdownSafety`) has two switches:
+
+- `enabled` detects these situations and only logs what ACM would do. The log lines contain `(log only)`. Use it first to check the detection on your environment. On start, ACM logs `Instance shutdown safety is enabled (log only)` or `Instance shutdown safety is enforced` with the settings in use.
+- `enforced`, together with `enabled`, makes ACM act:
+  - **Boot waits on a stopping instance** while the file `shutdownMarkerFile` exists (default `/var/run/aem/shutdown`, which AEM as a Cloud Service creates before an instance stops) or an AEM health check tagged with one of `healthCheckTags` (default `systemhealth`) is `CRITICAL`, or the health check service was available and is gone (as when ACM or the health check bundle stops). The marker file is the main signal. The health checks are a backup: on AEM as a Cloud Service they turn `CRITICAL` up to 15 seconds after the marker file appears. They are also `CRITICAL` for about 15 to 30 seconds while an instance starts, so a boot may wait a few retries and then go on. The health check wait has no effect where the Felix Health Check API is missing (classic AEM 6.5) or no health check has one of the tags (e.g. AEM 6.5 LTS has none tagged `systemhealth`), so set `healthCheckTags` to tags used on your instance. The boot keeps the existing cron schedules while it waits before it starts. It waits as long as the scheduler's health check retries for the boot allow, then it is skipped. After the scheduler's own health wait, ACM waits for the same signals again in the same way and skips the boot when the retries run out, because that health wait can take minutes and the instance may start to stop in that time. The cron schedules are already removed then, and the next boot sets them again. In log only mode, the `would wait (log only)` line can therefore appear twice for one boot. The boot does not wait when the marker file cannot be checked, when no health check service was ever available, or for health check statuses other than `CRITICAL`.
+  - **Boot after an instance left** — when another instance leaves the cluster, the leader boots automatic scripts again after `instanceLeftBootDelay` (default 30 seconds, at most 2 minutes), so Sling has moved the queued jobs of that instance first. Each script's `canRun()` decides if it runs again, so a script using `conditions.always()` runs on this boot as well.
+  - **Boot after a lock expired** — when a boot skips a script because it is locked, ACM boots automatic scripts again when that lock expires, plus the scheduler's `bootDelay`. A script that is still running is not queued again.
+
+A script whose lock is left behind by a stopped instance runs again when the lock expires. So the lock timeout is the longest time such a script waits. Keep it longer than the longest run of the script: after the lock expired, only the run's job in the execution queue keeps the script from starting again. With several locked scripts, a script may wait until the latest of their locks expires. Any other boot replaces a boot that waits for a lock to expire. When the new boot is skipped or gives up on an unhealthy instance, the next boot of any kind runs the script. In a cluster of several instances, the boot after an instance left may run on an instance that still remembers the script as booted. Then the script runs on the next boot of any kind as well.
+
+Example file `dev.vml.es.acm.core.instance.ShutdownSafety.cfg.json` for AEM as a Cloud Service, where the defaults fit:
+
+```json
+{
+  "enabled": true,
+  "enforced": true
+}
+```
+
 ### History
 
 All code executions are logged in the history. You can see the status of each execution, including whether it was successful or failed. The history also provides detailed logs for each execution, including any errors that occurred.
