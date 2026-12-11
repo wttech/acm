@@ -32,19 +32,19 @@ public class ShutdownSafety {
     @ObjectClassDefinition(
             name = "AEM Content Manager - Instance Shutdown Safety (experimental)",
             description = "Keeps automatic scripts from starting on an instance that is shutting down and boots them"
-                    + " again when an instance leaves the cluster or a lock that kept a script from booting expires.")
+                    + " again when the leader leaves the cluster or a lock that kept a script from booting expires.")
     public @interface Config {
 
         @AttributeDefinition(
                 name = "Enabled",
-                description = "Detects a shutting down instance, instances leaving the cluster and locks that kept a"
+                description = "Detects a shutting down instance, the leader leaving the cluster and locks that kept a"
                         + " script from booting, and only logs what ACM would do.")
         boolean enabled() default false;
 
         @AttributeDefinition(
                 name = "Enforced",
                 description = "Only with 'Enabled'. Acts instead of only logging: a boot waits while the instance is"
-                        + " shutting down or not healthy yet, and automatic scripts boot again when an instance leaves"
+                        + " shutting down or not healthy yet, and automatic scripts boot again when the leader leaves"
                         + " the cluster or a lock that kept a script from booting expires.")
         boolean enforced() default false;
 
@@ -66,8 +66,8 @@ public class ShutdownSafety {
 
         @AttributeDefinition(
                 name = "Instance Left Boot Delay",
-                description = "Time in milliseconds the leader waits before booting automatic scripts after an"
-                        + " instance left the cluster, so Sling can move that instance's queued jobs first. The"
+                description = "Time in milliseconds the new leader waits before booting automatic scripts after the"
+                        + " previous leader left the cluster, so Sling can move that instance's queued jobs first. The"
                         + " scheduler's boot delay applies when it is longer. Between 0 and 120000.")
         long instanceLeftBootDelay() default 30_000L;
     }
@@ -86,7 +86,7 @@ public class ShutdownSafety {
 
     private volatile boolean shutdownMarkerUncheckable;
 
-    private final InstanceLeftBootCheck instanceLeftBootCheck = new InstanceLeftBootCheck();
+    private final LeaderLeftBootCheck leaderLeftBootCheck = new LeaderLeftBootCheck();
 
     private final LockExpiryBootCheck lockExpiryBootCheck = new LockExpiryBootCheck();
 
@@ -150,8 +150,8 @@ public class ShutdownSafety {
         return isEnabled() && config.enforced();
     }
 
-    public boolean shouldBootWhenInstanceLeft(TopologyEvent event, BooleanSupplier localInstanceReady) {
-        return isEnabled() && instanceLeftBootCheck.shouldBoot(event, localInstanceReady, isEnforced());
+    public boolean shouldBootWhenLeaderLeft(TopologyEvent event, BooleanSupplier localInstanceReady) {
+        return isEnabled() && leaderLeftBootCheck.shouldBoot(event, localInstanceReady, isEnforced());
     }
 
     /** The scheduler's boot delay applies when it is longer. */

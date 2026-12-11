@@ -557,20 +557,20 @@ class ShutdownSafetyTest {
     }
 
     @Test
-    void shouldBootWhenInstanceLeftAndEnforced() {
+    void shouldBootWhenLeaderLeftAndEnforced() {
         ShutdownSafety shutdownSafety = activate(enforced());
 
-        assertTrue(shutdownSafety.shouldBootWhenInstanceLeft(TopologyEvents.instanceLeftLocalLeader(), () -> true));
+        assertTrue(shutdownSafety.shouldBootWhenLeaderLeft(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true));
     }
 
     @Test
-    void shouldIgnoreInstanceLeftWhenDisabled() {
+    void shouldIgnoreLeaderLeftWhenDisabled() {
         Map<String, Object> onlyEnforced = enforced();
         onlyEnforced.remove("enabled");
         ShutdownSafety shutdownSafety = activate(onlyEnforced);
 
-        assertFalse(shutdownSafety.shouldBootWhenInstanceLeft(
-                TopologyEvents.instanceLeftLocalLeader(), () -> fail("readiness checked")));
+        assertFalse(shutdownSafety.shouldBootWhenLeaderLeft(
+                TopologyEvents.leaderLeftLocalBecameLeader(), () -> fail("readiness checked")));
         assertTrue(logs(Level.INFO).isEmpty());
     }
 
@@ -612,10 +612,10 @@ class ShutdownSafetyTest {
     }
 
     @Test
-    void shouldNotBootWhenInstanceLeftInLogOnlyMode() {
+    void shouldNotBootWhenLeaderLeftInLogOnlyMode() {
         ShutdownSafety shutdownSafety = activate(enabled());
 
-        assertFalse(shutdownSafety.shouldBootWhenInstanceLeft(TopologyEvents.instanceLeftLocalLeader(), () -> true));
+        assertFalse(shutdownSafety.shouldBootWhenLeaderLeft(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true));
     }
 
     @Test
@@ -677,7 +677,7 @@ class ShutdownSafetyTest {
     }
 
     @Test
-    void shouldBootThirtySecondsAfterInstanceLeftByDefault() {
+    void shouldBootThirtySecondsAfterLeaderLeftByDefault() {
         ShutdownSafety shutdownSafety = activate(Collections.emptyMap());
 
         assertEquals(30_000L, shutdownSafety.getInstanceLeftBootDelay(0L));

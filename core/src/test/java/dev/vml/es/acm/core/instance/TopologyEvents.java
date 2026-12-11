@@ -21,7 +21,9 @@ final class TopologyEvents {
 
     static final String JOINED_INSTANCE = "joined-instance";
 
-    static final String LEADER_INSTANCE = "leader-instance";
+    static final String NEW_LEADER_INSTANCE = "new-leader-instance";
+
+    static final String STAYING_LEADER_INSTANCE = "staying-leader-instance";
 
     static final String OTHER_INSTANCE = "other-instance";
 
@@ -29,9 +31,9 @@ final class TopologyEvents {
 
     private TopologyEvents() {}
 
-    static TopologyEvent instanceLeftLocalLeader() {
+    static TopologyEvent leaderLeftLocalBecameLeader() {
         return instanceChanged(
-                view(LOCAL_INSTANCE, true, LOCAL_INSTANCE, LEFT_INSTANCE), view(LOCAL_INSTANCE, true, LOCAL_INSTANCE));
+                view(LOCAL_INSTANCE, false, LEFT_INSTANCE, LOCAL_INSTANCE), view(LOCAL_INSTANCE, true, LOCAL_INSTANCE));
     }
 
     static TopologyEvent instanceChanged(TopologyView viewBefore, TopologyView viewAfter) {

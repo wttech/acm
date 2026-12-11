@@ -15,9 +15,9 @@ import org.slf4j.helpers.MessageFormatter;
 import uk.org.lidalia.slf4jext.Level;
 import uk.org.lidalia.slf4jtest.TestLoggerFactory;
 
-class InstanceLeftBootCheckTest {
+class LeaderLeftBootCheckTest {
 
-    private final InstanceLeftBootCheck check = new InstanceLeftBootCheck();
+    private final LeaderLeftBootCheck check = new LeaderLeftBootCheck();
 
     private final AtomicInteger readinessChecks = new AtomicInteger();
 
@@ -27,26 +27,10 @@ class InstanceLeftBootCheckTest {
     }
 
     @Test
-    void shouldBootWhenInstanceLeftAndLocalIsLeader() {
+    void shouldBootWhenLeaderLeftAndLocalBecameLeader() {
         boolean enforced = true;
 
-        assertTrue(check.shouldBoot(instanceLeftLocalLeader(), ready(), enforced));
-        assertEquals(
-                Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
-                        + LOCAL_INSTANCE + " - local instance is leader, booting automatic scripts"),
-                infoLogs());
-    }
-
-    @Test
-    void shouldLogPreviousLeaderWhenLeaderLeft() {
-        boolean enforced = true;
-
-        assertTrue(check.shouldBoot(
-                instanceChanged(
-                        view(LOCAL_INSTANCE, false, LEFT_INSTANCE, LOCAL_INSTANCE),
-                        view(LOCAL_INSTANCE, true, LOCAL_INSTANCE)),
-                ready(),
-                enforced));
+        assertTrue(check.shouldBoot(leaderLeftLocalBecameLeader(), ready(), enforced));
         assertEquals(
                 Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
                         + LEFT_INSTANCE + " - local instance is leader, booting automatic scripts"),
@@ -57,16 +41,16 @@ class InstanceLeftBootCheckTest {
     void shouldLogAllLeftInstancesSortedInOneLine() {
         boolean enforced = true;
 
-        check.shouldBoot(
+        assertTrue(check.shouldBoot(
                 instanceChanged(
-                        view(LOCAL_INSTANCE, true, LOCAL_INSTANCE, OTHER_INSTANCE, LEFT_INSTANCE),
+                        view(LOCAL_INSTANCE, false, LEFT_INSTANCE, LOCAL_INSTANCE, OTHER_INSTANCE),
                         view(LOCAL_INSTANCE, true, LOCAL_INSTANCE)),
                 ready(),
-                enforced);
+                enforced));
 
         assertEquals(
                 Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + ", " + OTHER_INSTANCE
-                        + "], previous leader: " + LOCAL_INSTANCE
+                        + "], previous leader: " + LEFT_INSTANCE
                         + " - local instance is leader, booting automatic scripts"),
                 infoLogs());
     }
@@ -77,13 +61,47 @@ class InstanceLeftBootCheckTest {
 
         assertFalse(check.shouldBoot(
                 instanceChanged(
-                        view(LOCAL_INSTANCE, false, LEADER_INSTANCE, LOCAL_INSTANCE, LEFT_INSTANCE),
-                        view(LOCAL_INSTANCE, false, LEADER_INSTANCE, LOCAL_INSTANCE)),
+                        view(LOCAL_INSTANCE, false, LEFT_INSTANCE, NEW_LEADER_INSTANCE, LOCAL_INSTANCE),
+                        view(LOCAL_INSTANCE, false, NEW_LEADER_INSTANCE, LOCAL_INSTANCE)),
                 ready(),
                 enforced));
         assertEquals(
                 Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
-                        + LEADER_INSTANCE + " - local instance is not leader, nothing to do"),
+                        + LEFT_INSTANCE + " - local instance is not leader, nothing to do"),
+                infoLogs());
+        assertEquals(0, readinessChecks.get());
+    }
+
+    @Test
+    void shouldNotBootWhenPreviousLeaderStayedInCluster() {
+        boolean enforced = true;
+
+        assertFalse(check.shouldBoot(
+                instanceChanged(
+                        view(LOCAL_INSTANCE, true, LOCAL_INSTANCE, LEFT_INSTANCE),
+                        view(LOCAL_INSTANCE, true, LOCAL_INSTANCE)),
+                ready(),
+                enforced));
+        assertEquals(
+                Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
+                        + LOCAL_INSTANCE + " - previous leader stayed in the cluster, nothing to do"),
+                infoLogs());
+        assertEquals(0, readinessChecks.get());
+    }
+
+    @Test
+    void shouldNotBootWhenPreviousLeaderStayedAndLocalIsNotLeader() {
+        boolean enforced = true;
+
+        assertFalse(check.shouldBoot(
+                instanceChanged(
+                        view(LOCAL_INSTANCE, false, STAYING_LEADER_INSTANCE, LOCAL_INSTANCE, LEFT_INSTANCE),
+                        view(LOCAL_INSTANCE, false, STAYING_LEADER_INSTANCE, LOCAL_INSTANCE)),
+                ready(),
+                enforced));
+        assertEquals(
+                Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
+                        + STAYING_LEADER_INSTANCE + " - previous leader stayed in the cluster, nothing to do"),
                 infoLogs());
         assertEquals(0, readinessChecks.get());
     }
@@ -92,10 +110,10 @@ class InstanceLeftBootCheckTest {
     void shouldNotBootWhenLocalIsNotReady() {
         boolean enforced = true;
 
-        assertFalse(check.shouldBoot(instanceLeftLocalLeader(), notReady(), enforced));
+        assertFalse(check.shouldBoot(leaderLeftLocalBecameLeader(), notReady(), enforced));
         assertEquals(
                 Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
-                        + LOCAL_INSTANCE + " - local instance is leader but not ready, nothing to do"),
+                        + LEFT_INSTANCE + " - local instance is leader but not ready, nothing to do"),
                 infoLogs());
     }
 
@@ -103,10 +121,10 @@ class InstanceLeftBootCheckTest {
     void shouldOnlyLogBootInLogOnlyMode() {
         boolean enforced = false;
 
-        assertFalse(check.shouldBoot(instanceLeftLocalLeader(), ready(), enforced));
+        assertFalse(check.shouldBoot(leaderLeftLocalBecameLeader(), ready(), enforced));
         assertEquals(
                 Collections.singletonList("Instances left the cluster: [" + LEFT_INSTANCE + "], previous leader: "
-                        + LOCAL_INSTANCE + " - local instance is leader, would boot automatic scripts (log only)"),
+                        + LEFT_INSTANCE + " - local instance is leader, would boot automatic scripts (log only)"),
                 infoLogs());
     }
 
@@ -173,7 +191,7 @@ class InstanceLeftBootCheckTest {
     }
 
     private List<String> infoLogs() {
-        return TestLoggerFactory.getTestLogger(InstanceLeftBootCheck.class).getLoggingEvents().stream()
+        return TestLoggerFactory.getTestLogger(LeaderLeftBootCheck.class).getLoggingEvents().stream()
                 .filter(event -> event.getLevel() == Level.INFO)
                 .map(event -> MessageFormatter.arrayFormat(
                                 event.getMessage(), event.getArguments().toArray())

@@ -182,12 +182,12 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
     @Override
     public void handleTopologyEvent(TopologyEvent event) {
         try {
-            if (shutdownSafety.shouldBootWhenInstanceLeft(event, this::checkInstanceReady)) {
-                bootWhenInstanceLeft();
+            if (shutdownSafety.shouldBootWhenLeaderLeft(event, this::checkInstanceReady)) {
+                bootWhenLeaderLeft();
             }
         } catch (RuntimeException e) {
             // an exception here would reach Sling's thread that serves all topology listeners
-            LOG.error("Automatic scripts booting on instance left failed", e);
+            LOG.error("Automatic scripts booting on leader left failed", e);
         }
     }
 
@@ -221,12 +221,12 @@ public class ScriptScheduler implements ResourceChangeListener, EventListener, J
         LOG.info("Automatic scripts booting on script changes - job scheduled");
     }
 
-    private void bootWhenInstanceLeft() {
-        LOG.info("Automatic scripts booting on instance left - job scheduling");
+    private void bootWhenLeaderLeft() {
+        LOG.info("Automatic scripts booting on leader left - job scheduling");
         bootedScripts.clear();
         unscheduleBoot();
         scheduleBoot(shutdownSafety.getInstanceLeftBootDelay(config.bootDelay()));
-        LOG.info("Automatic scripts booting on instance left - job scheduled");
+        LOG.info("Automatic scripts booting on leader left - job scheduled");
     }
 
     private void bootWhenLockExpires(long lockExpiryMillis) {
