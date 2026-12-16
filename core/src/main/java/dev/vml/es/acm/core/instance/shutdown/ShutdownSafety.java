@@ -3,6 +3,7 @@ package dev.vml.es.acm.core.instance.shutdown;
 import dev.vml.es.acm.core.instance.HealthIssue;
 import dev.vml.es.acm.core.instance.HealthIssueCategory;
 import dev.vml.es.acm.core.instance.HealthIssueSeverity;
+import dev.vml.es.acm.core.osgi.ServiceOptional;
 import dev.vml.es.acm.core.repo.LockInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,8 +17,6 @@ import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.sling.discovery.TopologyEvent;
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.ServiceReference;
-import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -29,8 +28,6 @@ import org.osgi.service.component.annotations.ReferencePolicyOption;
 import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.Designate;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
-import org.osgi.util.tracker.ServiceTracker;
-import org.osgi.util.tracker.ServiceTrackerCustomizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -85,7 +82,6 @@ public class ShutdownSafety {
 
     private static final long MAX_LEADER_LEFT_BOOT_DELAY = 120_000L;
 
-    /** Tracked by name: a component referencing it would stay unsatisfied where the API is missing (AEM 6.5). */
     private static final String HEALTH_CHECK_EXECUTOR = "org.apache.felix.hc.api.execution.HealthCheckExecutor";
 
     private volatile Config config;
@@ -102,19 +98,21 @@ public class ShutdownSafety {
 
     private final LockExpiryBootCheck lockExpiryBootCheck = new LockExpiryBootCheck();
 
-    private ServiceTracker<Object, ServiceRegistration<TaggedHealthChecks>> healthCheckExecutorTracker;
+    private ServiceOptional<TaggedHealthChecks> taggedHealthChecksOptional;
 
     @Activate
     protected void activate(BundleContext bundleContext, Config config) {
         modified(config);
-        healthCheckExecutorTracker = new ServiceTracker<>(
-                bundleContext, HEALTH_CHECK_EXECUTOR, new TaggedHealthChecksRegistrar(bundleContext));
-        healthCheckExecutorTracker.open();
+        taggedHealthChecksOptional = ServiceOptional.open(
+                bundleContext,
+                HEALTH_CHECK_EXECUTOR,
+                TaggedHealthChecks.class,
+                executor -> new FelixTaggedHealthChecks(executor));
     }
 
     @Deactivate
     protected void deactivate() {
-        healthCheckExecutorTracker.close();
+        taggedHealthChecksOptional.close();
     }
 
     @Modified
@@ -337,39 +335,6 @@ public class ShutdownSafety {
             taggedHealthChecksMissingLogged = true;
             LOG.info("Health check wait on boot has no effect: no health check service (Felix Health Check API)"
                     + " is available");
-        }
-    }
-
-    /** Registers the tagged health checks while a health check executor exists. */
-    private static class TaggedHealthChecksRegistrar
-            implements ServiceTrackerCustomizer<Object, ServiceRegistration<TaggedHealthChecks>> {
-
-        private final BundleContext bundleContext;
-
-        TaggedHealthChecksRegistrar(BundleContext bundleContext) {
-            this.bundleContext = bundleContext;
-        }
-
-        @Override
-        public ServiceRegistration<TaggedHealthChecks> addingService(ServiceReference<Object> reference) {
-            Object executor = bundleContext.getService(reference);
-            if (executor == null) {
-                return null;
-            }
-            return bundleContext.registerService(TaggedHealthChecks.class, new FelixTaggedHealthChecks(executor), null);
-        }
-
-        @Override
-        public void modifiedService(
-                ServiceReference<Object> reference, ServiceRegistration<TaggedHealthChecks> registration) {
-            // nothing to update
-        }
-
-        @Override
-        public void removedService(
-                ServiceReference<Object> reference, ServiceRegistration<TaggedHealthChecks> registration) {
-            registration.unregister();
-            bundleContext.ungetService(reference);
         }
     }
 }
