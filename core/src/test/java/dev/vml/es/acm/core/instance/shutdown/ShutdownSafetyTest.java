@@ -21,6 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import org.apache.felix.hc.api.execution.HealthCheckExecutionOptions;
+import org.apache.felix.hc.api.execution.HealthCheckExecutor;
+import org.apache.felix.hc.api.execution.HealthCheckSelector;
 import org.apache.sling.testing.mock.osgi.MockOsgi;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -529,6 +532,25 @@ class ShutdownSafetyTest {
         healthChecksRegistration.unregister();
 
         assertTrue(shutdownSafety.awaitBootAllowed(3, 1));
+    }
+
+    @Test
+    void shouldUseHealthCheckExecutorOnceItIsRegistered() {
+        HealthCheckExecutor executor = mock(HealthCheckExecutor.class);
+        when(executor.execute(any(HealthCheckSelector.class), any(HealthCheckExecutionOptions.class)))
+                .thenReturn(Collections.emptyList());
+        ShutdownSafety shutdownSafety = activateInServiceRegistry(enforced());
+
+        ServiceRegistration<HealthCheckExecutor> executorRegistration =
+                bundleContext.registerService(HealthCheckExecutor.class, executor, null);
+
+        assertTrue(shutdownIssues(shutdownSafety).isEmpty());
+        verify(executor).execute(any(HealthCheckSelector.class), any(HealthCheckExecutionOptions.class));
+        assertEquals(0, missingHealthCheckServiceLogs());
+
+        executorRegistration.unregister();
+
+        assertEquals(Collections.singletonList("Health checks became unavailable"), shutdownIssues(shutdownSafety));
     }
 
     @Test

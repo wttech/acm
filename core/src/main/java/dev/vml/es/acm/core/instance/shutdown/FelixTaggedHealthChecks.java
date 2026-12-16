@@ -12,15 +12,16 @@ import org.apache.felix.hc.api.execution.HealthCheckExecutionOptions;
 import org.apache.felix.hc.api.execution.HealthCheckExecutionResult;
 import org.apache.felix.hc.api.execution.HealthCheckExecutor;
 import org.apache.felix.hc.api.execution.HealthCheckSelector;
-import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.Reference;
 
-/** Unsatisfied, and its class never loaded, where the Felix Health Check API is missing (classic AEM 6.5). */
-@Component(service = TaggedHealthChecks.class)
-public class FelixTaggedHealthChecks implements TaggedHealthChecks {
+/** Loaded only once a health check executor exists, so the Felix Health Check API stays optional (AEM 6.5). */
+class FelixTaggedHealthChecks implements TaggedHealthChecks {
 
-    @Reference
-    private HealthCheckExecutor executor;
+    private final HealthCheckExecutor executor;
+
+    /** Takes an object, so callers do not load the Felix Health Check API. */
+    FelixTaggedHealthChecks(Object executor) {
+        this.executor = (HealthCheckExecutor) executor;
+    }
 
     @Override
     public List<HealthIssue> findCriticalIssues(String[] tags) {

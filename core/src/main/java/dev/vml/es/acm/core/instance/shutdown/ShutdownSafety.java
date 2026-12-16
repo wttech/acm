@@ -15,8 +15,12 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.sling.discovery.TopologyEvent;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceReference;
+import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -25,6 +29,8 @@ import org.osgi.service.component.annotations.ReferencePolicyOption;
 import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.Designate;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
+import org.osgi.util.tracker.ServiceTracker;
+import org.osgi.util.tracker.ServiceTrackerCustomizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -79,6 +85,9 @@ public class ShutdownSafety {
 
     private static final long MAX_LEADER_LEFT_BOOT_DELAY = 120_000L;
 
+    /** Tracked by name: a component referencing it would stay unsatisfied where the API is missing (AEM 6.5). */
+    private static final String HEALTH_CHECK_EXECUTOR = "org.apache.felix.hc.api.execution.HealthCheckExecutor";
+
     private volatile Config config;
 
     private volatile TaggedHealthChecks taggedHealthChecks;
@@ -93,9 +102,23 @@ public class ShutdownSafety {
 
     private final LockExpiryBootCheck lockExpiryBootCheck = new LockExpiryBootCheck();
 
+    private ServiceTracker<Object, ServiceRegistration<TaggedHealthChecks>> healthCheckExecutorTracker;
+
     @Activate
+    protected void activate(BundleContext bundleContext, Config config) {
+        modified(config);
+        healthCheckExecutorTracker = new ServiceTracker<>(
+                bundleContext, HEALTH_CHECK_EXECUTOR, new TaggedHealthChecksRegistrar(bundleContext));
+        healthCheckExecutorTracker.open();
+    }
+
+    @Deactivate
+    protected void deactivate() {
+        healthCheckExecutorTracker.close();
+    }
+
     @Modified
-    protected void activate(Config config) {
+    protected void modified(Config config) {
         this.config = config;
         this.shutdownMarkerUncheckable = false;
         this.taggedHealthChecksMissingLogged = false;
@@ -314,6 +337,39 @@ public class ShutdownSafety {
             taggedHealthChecksMissingLogged = true;
             LOG.info("Health check wait on boot has no effect: no health check service (Felix Health Check API)"
                     + " is available");
+        }
+    }
+
+    /** Registers the tagged health checks while a health check executor exists. */
+    private static class TaggedHealthChecksRegistrar
+            implements ServiceTrackerCustomizer<Object, ServiceRegistration<TaggedHealthChecks>> {
+
+        private final BundleContext bundleContext;
+
+        TaggedHealthChecksRegistrar(BundleContext bundleContext) {
+            this.bundleContext = bundleContext;
+        }
+
+        @Override
+        public ServiceRegistration<TaggedHealthChecks> addingService(ServiceReference<Object> reference) {
+            Object executor = bundleContext.getService(reference);
+            if (executor == null) {
+                return null;
+            }
+            return bundleContext.registerService(TaggedHealthChecks.class, new FelixTaggedHealthChecks(executor), null);
+        }
+
+        @Override
+        public void modifiedService(
+                ServiceReference<Object> reference, ServiceRegistration<TaggedHealthChecks> registration) {
+            // nothing to update
+        }
+
+        @Override
+        public void removedService(
+                ServiceReference<Object> reference, ServiceRegistration<TaggedHealthChecks> registration) {
+            registration.unregister();
+            bundleContext.ungetService(reference);
         }
     }
 }

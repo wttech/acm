@@ -15,14 +15,10 @@ import org.apache.felix.hc.api.execution.HealthCheckExecutionResult;
 import org.apache.felix.hc.api.execution.HealthCheckExecutor;
 import org.apache.felix.hc.api.execution.HealthCheckMetadata;
 import org.apache.felix.hc.api.execution.HealthCheckSelector;
-import org.apache.sling.testing.mock.osgi.MockOsgi;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.osgi.framework.BundleContext;
 
 class FelixTaggedHealthChecksTest {
-
-    private final BundleContext bundleContext = MockOsgi.newBundleContext();
 
     private final HealthCheckExecutor executor = mock(HealthCheckExecutor.class);
 
@@ -73,11 +69,7 @@ class FelixTaggedHealthChecksTest {
     }
 
     private TaggedHealthChecks activate() {
-        bundleContext.registerService(HealthCheckExecutor.class, executor, null);
-        FelixTaggedHealthChecks checks = new FelixTaggedHealthChecks();
-        MockOsgi.injectServices(checks, bundleContext);
-        MockOsgi.activate(checks, bundleContext);
-        return checks;
+        return new FelixTaggedHealthChecks(executor);
     }
 
     private HealthCheckExecutionResult result(String checkName, Result.Status status, String message) {
