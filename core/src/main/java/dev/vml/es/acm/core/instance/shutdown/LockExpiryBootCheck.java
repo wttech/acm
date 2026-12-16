@@ -1,4 +1,4 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
 import dev.vml.es.acm.core.repo.LockInfo;
 import dev.vml.es.acm.core.util.DateUtils;
@@ -30,10 +30,7 @@ class LockExpiryBootCheck {
         lockedScripts.clear();
     }
 
-    /**
-     * Time in milliseconds until the earliest remembered lock expires. Empty when no remembered lock is active, ACM
-     * only logs or another boot is scheduled.
-     */
+    /** Time until the earliest remembered lock expires; empty when none is active, log only or a boot is scheduled. */
     OptionalLong findBootDelay(BooleanSupplier anotherBootScheduled, boolean enforced) {
         long now = System.currentTimeMillis();
         Optional<Map.Entry<String, Calendar>> earliest = findEarliestActiveLock(now);
@@ -61,10 +58,7 @@ class LockExpiryBootCheck {
         return OptionalLong.of(Math.max(0L, lockedUntil.getTimeInMillis() - now));
     }
 
-    /**
-     * Expired locks are skipped: a stale lock of a script not queued for another reason would plan a new boot after
-     * every boot.
-     */
+    /** Skips expired locks: a stale one would plan a new boot after every boot. */
     private Optional<Map.Entry<String, Calendar>> findEarliestActiveLock(long now) {
         return lockedScripts.entrySet().stream()
                 .filter(lock -> lock.getValue().getTimeInMillis() > now)

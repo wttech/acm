@@ -1,9 +1,11 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import dev.vml.es.acm.core.instance.HealthIssue;
+import dev.vml.es.acm.core.instance.HealthIssueSeverity;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.felix.hc.api.Result;

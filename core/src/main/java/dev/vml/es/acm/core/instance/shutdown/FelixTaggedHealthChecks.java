@@ -1,5 +1,8 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
+import dev.vml.es.acm.core.instance.HealthIssue;
+import dev.vml.es.acm.core.instance.HealthIssueCategory;
+import dev.vml.es.acm.core.instance.HealthIssueSeverity;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;

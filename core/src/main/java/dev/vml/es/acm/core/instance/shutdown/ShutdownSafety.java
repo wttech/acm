@@ -1,5 +1,8 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
+import dev.vml.es.acm.core.instance.HealthIssue;
+import dev.vml.es.acm.core.instance.HealthIssueCategory;
+import dev.vml.es.acm.core.instance.HealthIssueSeverity;
 import dev.vml.es.acm.core.repo.LockInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -65,16 +68,16 @@ public class ShutdownSafety {
         String shutdownMarkerFile() default "/var/run/aem/shutdown";
 
         @AttributeDefinition(
-                name = "Instance Left Boot Delay",
+                name = "Leader Left Boot Delay",
                 description = "Time in milliseconds the new leader waits before booting automatic scripts after the"
                         + " previous leader left the cluster, so Sling can move that instance's queued jobs first. The"
                         + " scheduler's boot delay applies when it is longer. Between 0 and 120000.")
-        long instanceLeftBootDelay() default 30_000L;
+        long leaderLeftBootDelay() default 30_000L;
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(ShutdownSafety.class);
 
-    private static final long MAX_INSTANCE_LEFT_BOOT_DELAY = 120_000L;
+    private static final long MAX_LEADER_LEFT_BOOT_DELAY = 120_000L;
 
     private volatile Config config;
 
@@ -96,28 +99,28 @@ public class ShutdownSafety {
         this.config = config;
         this.shutdownMarkerUncheckable = false;
         this.taggedHealthChecksMissingLogged = false;
-        if (isEnabled() && isInstanceLeftBootDelayOutOfRange()) {
+        if (isEnabled() && isLeaderLeftBootDelayOutOfRange()) {
             LOG.warn(
-                    "Instance left boot delay {} ms is out of range. Using {} ms.",
-                    config.instanceLeftBootDelay(),
-                    limitInstanceLeftBootDelay());
+                    "Leader left boot delay {} ms is out of range. Using {} ms.",
+                    config.leaderLeftBootDelay(),
+                    limitLeaderLeftBootDelay());
         }
         logMode();
     }
 
-    private boolean isInstanceLeftBootDelayOutOfRange() {
-        return config.instanceLeftBootDelay() < 0 || config.instanceLeftBootDelay() > MAX_INSTANCE_LEFT_BOOT_DELAY;
+    private boolean isLeaderLeftBootDelayOutOfRange() {
+        return config.leaderLeftBootDelay() < 0 || config.leaderLeftBootDelay() > MAX_LEADER_LEFT_BOOT_DELAY;
     }
 
     private void logMode() {
         if (isEnabled()) {
             LOG.info(
-                    "Instance shutdown safety is {}: health check tags {}, shutdown marker file '{}', instance left"
+                    "Instance shutdown safety is {}: health check tags {}, shutdown marker file '{}', leader left"
                             + " boot delay {} ms",
                     isEnforced() ? "enforced" : "enabled (log only)",
                     Arrays.toString(findHealthCheckTags()),
                     StringUtils.trimToEmpty(config.shutdownMarkerFile()),
-                    limitInstanceLeftBootDelay());
+                    limitLeaderLeftBootDelay());
         }
     }
 
@@ -130,10 +133,7 @@ public class ShutdownSafety {
         this.taggedHealthChecksLost = false;
     }
 
-    /**
-     * Also called when this component stops, so a waiting boot sees the health checks as gone. A replacement is bound
-     * first, so the unbind of the old service changes nothing.
-     */
+    /** Also called on stop, so a waiting boot sees the checks as gone; a replacement is bound before. */
     protected synchronized void unbindTaggedHealthChecks(TaggedHealthChecks checks) {
         if (this.taggedHealthChecks == checks) {
             this.taggedHealthChecksLost = true;
@@ -150,17 +150,17 @@ public class ShutdownSafety {
         return isEnabled() && config.enforced();
     }
 
-    public boolean shouldBootWhenLeaderLeft(TopologyEvent event, BooleanSupplier localInstanceReady) {
-        return isEnabled() && leaderLeftBootCheck.shouldBoot(event, localInstanceReady, isEnforced());
+    /** Empty when nothing boots; the scheduler's boot delay applies when it is longer. */
+    public OptionalLong findLeaderLeftBootDelay(
+            TopologyEvent event, BooleanSupplier localInstanceReady, long bootDelay) {
+        if (!isEnabled() || !leaderLeftBootCheck.shouldBoot(event, localInstanceReady, isEnforced())) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(Math.max(bootDelay, limitLeaderLeftBootDelay()));
     }
 
-    /** The scheduler's boot delay applies when it is longer. */
-    public long getInstanceLeftBootDelay(long bootDelay) {
-        return Math.max(bootDelay, limitInstanceLeftBootDelay());
-    }
-
-    private long limitInstanceLeftBootDelay() {
-        return Math.min(MAX_INSTANCE_LEFT_BOOT_DELAY, Math.max(0L, config.instanceLeftBootDelay()));
+    private long limitLeaderLeftBootDelay() {
+        return Math.min(MAX_LEADER_LEFT_BOOT_DELAY, Math.max(0L, config.leaderLeftBootDelay()));
     }
 
     public void rememberLockOfNotQueuedScript(String scriptPath, Supplier<LockInfo> lockReader) {
@@ -183,12 +183,7 @@ public class ShutdownSafety {
                 : OptionalLong.empty();
     }
 
-    /**
-     * Waits while the instance shuts down or is not healthy yet.
-     * False when the retries ran out or the wait was interrupted.
-     * Call it only from a Sling job: when interrupted, it does not mark the thread as interrupted again,
-     * because Sling then saves the job on the same thread and the save fails on an interrupted thread.
-     */
+    /** Waits while the instance shuts down or is unhealthy; false when retries ran out or it was interrupted. */
     public boolean awaitBootAllowed(long retryMaxCount, long retryInterval) {
         for (long retryCount = 0; ; retryCount++) {
             List<HealthIssue> shutdownIssues = findShutdownIssues();
@@ -219,6 +214,7 @@ public class ShutdownSafety {
             try {
                 Thread.sleep(retryInterval);
             } catch (InterruptedException e) {
+                // not interrupted again: Sling then saves the job on this thread, which fails when interrupted
                 LOG.warn("Automatic scripts boot interrupted while waiting for the instance");
                 return false;
             }
@@ -268,10 +264,7 @@ public class ShutdownSafety {
         shutdownMarkerUncheckable = uncheckable;
     }
 
-    /**
-     * The lost flag is read after the health checks, so a service that answers just before it is unbound still counts
-     * as gone.
-     */
+    /** Reads the lost flag last, so a service unbound right after answering still counts as gone. */
     private List<HealthIssue> findCriticalHealthChecks() {
         String[] tags = findHealthCheckTags();
         if (tags.length == 0) {

@@ -1,4 +1,4 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
 import static org.mockito.Mockito.*;
 

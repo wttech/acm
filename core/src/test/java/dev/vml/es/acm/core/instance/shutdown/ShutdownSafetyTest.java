@@ -1,10 +1,13 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import dev.vml.es.acm.core.instance.HealthIssue;
+import dev.vml.es.acm.core.instance.HealthIssueCategory;
+import dev.vml.es.acm.core.instance.HealthIssueSeverity;
 import dev.vml.es.acm.core.repo.LockInfo;
 import java.io.File;
 import java.nio.file.Files;
@@ -99,7 +102,7 @@ class ShutdownSafetyTest {
 
         assertEquals(
                 Collections.singletonList("Instance shutdown safety is enforced: health check tags [systemhealth],"
-                        + " shutdown marker file '" + missingShutdownMarkerFile() + "', instance left boot delay"
+                        + " shutdown marker file '" + missingShutdownMarkerFile() + "', leader left boot delay"
                         + " 30000 ms"),
                 logs(Level.INFO));
     }
@@ -122,7 +125,7 @@ class ShutdownSafetyTest {
 
         assertEquals(
                 Collections.singletonList("Instance shutdown safety is enabled (log only): health check tags"
-                        + " [systemhealth], shutdown marker file '" + marker + "', instance left boot delay 30000 ms"),
+                        + " [systemhealth], shutdown marker file '" + marker + "', leader left boot delay 30000 ms"),
                 logs(Level.INFO));
     }
 
@@ -231,7 +234,7 @@ class ShutdownSafetyTest {
 
         assertEquals(
                 Collections.singletonList("Instance shutdown safety is enforced: health check tags [systemhealth],"
-                        + " shutdown marker file '" + missingShutdownMarkerFile() + "', instance left boot delay"
+                        + " shutdown marker file '" + missingShutdownMarkerFile() + "', leader left boot delay"
                         + " 30000 ms"),
                 logs(Level.INFO));
     }
@@ -560,7 +563,9 @@ class ShutdownSafetyTest {
     void shouldBootWhenLeaderLeftAndEnforced() {
         ShutdownSafety shutdownSafety = activate(enforced());
 
-        assertTrue(shutdownSafety.shouldBootWhenLeaderLeft(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true));
+        assertTrue(shutdownSafety
+                .findLeaderLeftBootDelay(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true, 0L)
+                .isPresent());
     }
 
     @Test
@@ -569,8 +574,10 @@ class ShutdownSafetyTest {
         onlyEnforced.remove("enabled");
         ShutdownSafety shutdownSafety = activate(onlyEnforced);
 
-        assertFalse(shutdownSafety.shouldBootWhenLeaderLeft(
-                TopologyEvents.leaderLeftLocalBecameLeader(), () -> fail("readiness checked")));
+        assertFalse(shutdownSafety
+                .findLeaderLeftBootDelay(
+                        TopologyEvents.leaderLeftLocalBecameLeader(), () -> fail("readiness checked"), 0L)
+                .isPresent());
         assertTrue(logs(Level.INFO).isEmpty());
     }
 
@@ -615,7 +622,9 @@ class ShutdownSafetyTest {
     void shouldNotBootWhenLeaderLeftInLogOnlyMode() {
         ShutdownSafety shutdownSafety = activate(enabled());
 
-        assertFalse(shutdownSafety.shouldBootWhenLeaderLeft(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true));
+        assertFalse(shutdownSafety
+                .findLeaderLeftBootDelay(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true, 0L)
+                .isPresent());
     }
 
     @Test
@@ -651,57 +660,69 @@ class ShutdownSafetyTest {
     }
 
     @Test
-    void shouldUseBootDelayWhenItIsLongerThanInstanceLeftBootDelay() {
-        ShutdownSafety shutdownSafety = activate(Collections.emptyMap());
+    void shouldUseBootDelayWhenItIsLongerThanLeaderLeftBootDelay() {
+        ShutdownSafety shutdownSafety = activate(enforced());
 
-        assertEquals(60_000L, shutdownSafety.getInstanceLeftBootDelay(60_000L));
+        assertEquals(60_000L, leaderLeftBootDelay(shutdownSafety, 60_000L));
     }
 
     @Test
-    void shouldWarnWhenInstanceLeftBootDelayIsOutOfRange() {
+    void shouldWarnWhenLeaderLeftBootDelayIsOutOfRange() {
         Map<String, Object> negativeDelay = enabled();
-        negativeDelay.put("instanceLeftBootDelay", -1L);
+        negativeDelay.put("leaderLeftBootDelay", -1L);
 
         activate(negativeDelay);
 
         assertEquals(
-                Collections.singletonList("Instance left boot delay -1 ms is out of range. Using 0 ms."),
+                Collections.singletonList("Leader left boot delay -1 ms is out of range. Using 0 ms."),
                 logs(Level.WARN));
     }
 
     @Test
-    void shouldNotWarnAboutInstanceLeftBootDelayWhenDisabled() {
-        activate(Collections.singletonMap("instanceLeftBootDelay", -1L));
+    void shouldNotWarnAboutLeaderLeftBootDelayWhenDisabled() {
+        activate(Collections.singletonMap("leaderLeftBootDelay", -1L));
 
         assertTrue(logs(Level.WARN).isEmpty());
     }
 
     @Test
     void shouldBootThirtySecondsAfterLeaderLeftByDefault() {
-        ShutdownSafety shutdownSafety = activate(Collections.emptyMap());
+        ShutdownSafety shutdownSafety = activate(enforced());
 
-        assertEquals(30_000L, shutdownSafety.getInstanceLeftBootDelay(0L));
+        assertEquals(30_000L, leaderLeftBootDelay(shutdownSafety, 0L));
     }
 
     @Test
-    void shouldUseConfiguredInstanceLeftBootDelay() {
-        ShutdownSafety shutdownSafety = activate(Collections.singletonMap("instanceLeftBootDelay", 45_000L));
+    void shouldUseConfiguredLeaderLeftBootDelay() {
+        ShutdownSafety shutdownSafety = activate(enforcedWithLeaderLeftBootDelay(45_000L));
 
-        assertEquals(45_000L, shutdownSafety.getInstanceLeftBootDelay(0L));
+        assertEquals(45_000L, leaderLeftBootDelay(shutdownSafety, 0L));
     }
 
     @Test
-    void shouldRaiseNegativeInstanceLeftBootDelayToZero() {
-        ShutdownSafety shutdownSafety = activate(Collections.singletonMap("instanceLeftBootDelay", -1L));
+    void shouldRaiseNegativeLeaderLeftBootDelayToZero() {
+        ShutdownSafety shutdownSafety = activate(enforcedWithLeaderLeftBootDelay(-1L));
 
-        assertEquals(0L, shutdownSafety.getInstanceLeftBootDelay(0L));
+        assertEquals(0L, leaderLeftBootDelay(shutdownSafety, 0L));
     }
 
     @Test
-    void shouldLowerTooLongInstanceLeftBootDelayToTwoMinutes() {
-        ShutdownSafety shutdownSafety = activate(Collections.singletonMap("instanceLeftBootDelay", Long.MAX_VALUE));
+    void shouldLowerTooLongLeaderLeftBootDelayToTwoMinutes() {
+        ShutdownSafety shutdownSafety = activate(enforcedWithLeaderLeftBootDelay(Long.MAX_VALUE));
 
-        assertEquals(120_000L, shutdownSafety.getInstanceLeftBootDelay(0L));
+        assertEquals(120_000L, leaderLeftBootDelay(shutdownSafety, 0L));
+    }
+
+    private Map<String, Object> enforcedWithLeaderLeftBootDelay(long delay) {
+        Map<String, Object> props = enforced();
+        props.put("leaderLeftBootDelay", delay);
+        return props;
+    }
+
+    private long leaderLeftBootDelay(ShutdownSafety shutdownSafety, long bootDelay) {
+        return shutdownSafety
+                .findLeaderLeftBootDelay(TopologyEvents.leaderLeftLocalBecameLeader(), () -> true, bootDelay)
+                .getAsLong();
     }
 
     /** Watches a marker file that does not exist, so the result does not depend on the machine running the test. */

@@ -1,6 +1,6 @@
-package dev.vml.es.acm.core.instance;
+package dev.vml.es.acm.core.instance.shutdown;
 
-import static dev.vml.es.acm.core.instance.TopologyEvents.*;
+import static dev.vml.es.acm.core.instance.shutdown.TopologyEvents.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Collections;

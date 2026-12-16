@@ -741,7 +741,19 @@ The effective timeout is resolved by precedence: value set in the script's `desc
 
 #### Instance shutdown safety
 
-**Experimental.** During a rolling deployment (e.g. pods replaced on AEM as a Cloud Service), the old instance stays the cluster leader until it stops. A boot may then start automatic scripts on an instance that is about to stop, and a script cut by the shutdown waits for the next deployment. The OSGi configuration *AEM Content Manager - Instance Shutdown Safety (experimental)* (`dev.vml.es.acm.core.instance.ShutdownSafety`) has two switches:
+**Experimental.** During a rolling deployment (e.g. pods replaced on AEM as a Cloud Service), the old instance stays the cluster leader until it stops. A boot may then start automatic scripts on an instance that is about to stop, and a script cut by the shutdown waits for the next deployment. The OSGi configuration *AEM Content Manager - Instance Shutdown Safety (experimental)* (`dev.vml.es.acm.core.instance.shutdown.ShutdownSafety`) is off by default. `enabled` only logs what ACM would do (`(log only)` lines); `enforced`, together with `enabled`, makes ACM act.
+
+Example file `dev.vml.es.acm.core.instance.shutdown.ShutdownSafety.cfg.json` for AEM as a Cloud Service, where the defaults fit:
+
+```json
+{
+  "enabled": true,
+  "enforced": true
+}
+```
+
+<details>
+<summary>How it works</summary>
 
 - `enabled` detects these situations and only logs what ACM would do. The log lines contain `(log only)`. Use it first to check the detection on your environment. On start, ACM logs `Instance shutdown safety is enabled (log only)` or `Instance shutdown safety is enforced` with the settings in use.
 - `enforced`, together with `enabled`, makes ACM act:
@@ -764,21 +776,14 @@ The effective timeout is resolved by precedence: value set in the script's `desc
     - Sling runs the boot and script jobs of ACM on the leader while ACM is active there. While the leader stops, Sling sends them to another instance for a short time. So a running script is usually cut on an instance that leaves the cluster as leader.
     - When another instance leaves, nothing happens. A script cut there waits for the next boot of any kind and, while its lock is still there, for that lock to expire. A boot on an instance that still remembers the script as booted does not run it again.
     - When the new leader is not ready yet, it skips this boot. When ACM on the new leader is already stopped, nothing boots there. The boot comes when that instance leaves as leader.
-    - It waits `instanceLeftBootDelay` first (default 30 seconds, at most 2 minutes), or the scheduler's `bootDelay` when that is longer. In that time Sling moves the queued jobs of the instance that left.
+    - It waits `leaderLeftBootDelay` first (default 30 seconds, at most 2 minutes), or the scheduler's `bootDelay` when that is longer. In that time Sling moves the queued jobs of the instance that left.
     - Each script's `canRun()` decides if it runs again. A script using `conditions.always()` runs on this boot as well.
   - **Boot after a lock expired.** When a boot skips a script because it is locked, the instance that ran that boot plans another boot for when the lock expires, plus the scheduler's `bootDelay`. It does not plan it when another boot is already planned.
     - A script that is still running is not queued again.
     - A script cut by a stopped instance waits at most for its lock timeout: the executor's `lockTimeout`, unless the script sets its own. A lock without an expiry time plans no such boot. Keep the timeout longer than the longest run of the script: after the lock expired, only the run's job in the execution queue keeps the script from starting again.
     - Any other boot replaces a boot that waits for a lock to expire. When that boot is skipped or gives up on an unhealthy instance, the next boot of any kind runs the script.
 
-Example file `dev.vml.es.acm.core.instance.ShutdownSafety.cfg.json` for AEM as a Cloud Service, where the defaults fit:
-
-```json
-{
-  "enabled": true,
-  "enforced": true
-}
-```
+</details>
 
 ### History
 
