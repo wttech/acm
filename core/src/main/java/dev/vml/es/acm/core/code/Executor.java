@@ -324,9 +324,12 @@ public class Executor implements EventListener {
     }
 
     private String executableLockName(ExecutionContext context) {
+        return executableLockName(context.getExecutable());
+    }
+
+    private String executableLockName(Executable executable) {
         return String.format(
-                "%s/%s",
-                LOCK_DIR, StringUtils.removeStart(context.getExecutable().getId(), AcmConstants.SETTINGS_ROOT + "/"));
+                "%s/%s", LOCK_DIR, StringUtils.removeStart(executable.getId(), AcmConstants.SETTINGS_ROOT + "/"));
     }
 
     private Duration lockTimeout(ExecutionContext context) {
@@ -446,6 +449,10 @@ public class Executor implements EventListener {
 
     public boolean isLocked(ExecutionContext context) {
         return queryLocker(resolverFactory, l -> l.isLocked(executableLockName(context)));
+    }
+
+    public LockInfo readLock(Executable executable) {
+        return queryLocker(resolverFactory, l -> l.readLock(executableLockName(executable)));
     }
 
     private <T> T queryLocker(ResourceResolverFactory resolverFactory, Function<Locker, T> consumer) {

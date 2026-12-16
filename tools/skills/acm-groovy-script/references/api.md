@@ -991,6 +991,7 @@ void reset()
 boolean isDebug()
 boolean isHistory()
 boolean isLocked(ExecutionContext context)
+LockInfo readLock(Executable executable)
 ```
 
 ### FileOutput
